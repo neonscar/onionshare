@@ -1,0 +1,37 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Pushing twice in a row cancels the older run instead of building both
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # Keeps compiled dependencies between runs, which saves most of the build time
+      - uses: Swatinem/rust-cache@v2
+
+      # The same checks as locally: formatting, clippy, tests, then the release binary
+      - run: ./build.sh --check
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: onionshare-linux-x86_64
+          path: onionshare
+          if-no-files-found: error
