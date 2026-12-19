@@ -3,6 +3,8 @@ name: Build
 on:
   push:
     branches: [main]
+    # A version tag such as v0.2.0 also publishes a GitHub release
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +17,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -35,3 +37,63 @@ jobs:
           name: onionshare-linux-x86_64
           path: onionshare
           if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # build.sh is a bash script for Linux; these are its steps for Windows.
+      # Formatting is the same on every system and is already checked on Linux.
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: onionshare-windows-x86_64
+          path: target/release/onionshare.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    # Only this job may write, and only to create the release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          # A tag that does not match Cargo.toml would publish a binary with another version inside
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$version" != "$cargo_version" ]; then
+            echo "Tag $TAG does not match version $cargo_version in Cargo.toml" >&2
+            exit 1
+          fi
+          # The release text is this version's section of the changelog
+          awk -v heading="## $version" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          mkdir dist
+          cp artifacts/onionshare-linux-x86_64/onionshare "dist/onionshare-$version-linux-x86_64"
+          cp artifacts/onionshare-windows-x86_64/onionshare.exe "dist/onionshare-$version-windows-x86_64.exe"
+          gh release create "$TAG" dist/* --title "onionshare $version" --notes-file notes.md
