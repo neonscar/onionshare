@@ -1,5 +1,4 @@
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStrExt;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 
@@ -108,7 +107,7 @@ pub fn render_chat(
 }
 
 fn render_row(entry: &LocalEntry) -> String {
-    let encoded: String = percent_encode(entry.name.as_bytes(), LINK_ENCODE_SET).collect();
+    let encoded: String = percent_encode(entry.name.as_encoded_bytes(), LINK_ENCODE_SET).collect();
     let suffix = if entry.is_dir { "/" } else { "" };
     let size = if entry.is_dir {
         String::new()

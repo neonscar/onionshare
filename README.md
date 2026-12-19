@@ -14,6 +14,8 @@ terminal:
 One instance can do both at the same time: share a directory and browse
 someone else's share.
 
+Version and changes: see [CHANGELOG.md](CHANGELOG.md).
+
 ## Building (Linux)
 
     sudo apt install tor
@@ -21,6 +23,20 @@ someone else's share.
 
 The program is then `./onionshare` in this folder. It starts its own Tor
 process; a running system Tor is not needed.
+
+## Windows
+
+Download `onionshare-<version>-windows-x86_64.exe` from the GitHub release
+(see below), rename it to `onionshare.exe` if you like, and give it a
+`tor.exe`: put the `tor` folder's content of the
+[Tor Expert Bundle](https://www.torproject.org/download/tor/) next to
+`onionshare.exe`, or install Tor Browser to its default place. Double-click
+opens the window; in a terminal use `.\onionshare.exe serve …` and
+`.\onionshare.exe browse …`. A console window opens next to the program
+window, because the same program also serves the terminal.
+
+To build it yourself on Windows, install Rust and run
+`cargo build --release`; the program is `target\release\onionshare.exe`.
 
 ## Graphical interface
 
@@ -165,10 +181,13 @@ and restart the share.
 - `service/`: the key of your share's onion address
 - `guests/*.auth`: public keys of your guests
 
-`~/.local/state/onionshare/` (or `$XDG_STATE_HOME/onionshare/`) holds the Tor
-data directories `tor-server/` and `tor-client/`. They are kept so Tor starts
-faster. The `torrc`, the client auth files and Tor's control socket of a run live in a temporary directory
-(`/tmp/onionshare-…`, readable only by the owner) that is deleted on exit.
+`~/.local/state/onionshare/` (or `$XDG_STATE_HOME/onionshare/`, on Windows
+`%LOCALAPPDATA%\onionshare\`) holds the Tor data directories `tor-server/`
+and `tor-client/`. They are kept so Tor starts faster. The `torrc`, the client
+auth files and the port and cookie of Tor's control connection (local only)
+live in a temporary directory (`/tmp/onionshare-…`, readable only by the
+owner) that is deleted on exit. On Windows, folders in your profile and temp
+folder are protected by Windows itself instead of file modes.
 
 ## Limitations
 
@@ -191,6 +210,25 @@ faster. The `torrc`, the client auth files and Tor's control socket of a run liv
 ## Build pipeline (GitHub Actions)
 
 `.github/workflows/build.yml` runs on every push to `main`, on every pull
-request and manually via "Run workflow". It runs `./build.sh --check`
-(format check, clippy, tests, release build) and attaches the finished program
-to the run as the artifact `onionshare-linux-x86_64`.
+request, on version tags (`v…`) and manually via "Run workflow":
+
+- **linux**: `./build.sh --check` (format check, clippy, tests, release build),
+  result as the artifact `onionshare-linux-x86_64`.
+- **windows**: clippy, tests and release build on Windows, result as the
+  artifact `onionshare-windows-x86_64`.
+- **release**, only for a tag such as `v0.2.0`: checks that the tag matches the
+  version in `Cargo.toml`, then publishes a GitHub release with both programs
+  and this version's section of `CHANGELOG.md` as text.
+
+Artifacts are under the run in the "Actions" tab; releases under "Releases"
+on the repository page. The Linux file loses its executable bit on download:
+`chmod +x onionshare-*-linux-x86_64`.
+
+## Releasing a version
+
+1. Raise `version` in `Cargo.toml` and add a section to `CHANGELOG.md`.
+2. Commit, tag and push:
+
+       git commit -am "Release 0.2.0"
+       git tag v0.2.0
+       git push origin main v0.2.0

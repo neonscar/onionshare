@@ -25,7 +25,10 @@ const AUTHORIZED_CLIENT_FILE: &str = "client.auth";
 const AUTHORIZED_CLIENTS_DIR: &str = "authorized_clients";
 // Running downloads get this long to finish before they are cut off
 const STOP_GRACE: Duration = Duration::from_secs(5);
+#[cfg(unix)]
 pub const PROGRAM: &str = "./onionshare";
+#[cfg(windows)]
+pub const PROGRAM: &str = r".\onionshare.exe";
 
 /// What a share offers besides downloads.
 pub struct ShareOptions {

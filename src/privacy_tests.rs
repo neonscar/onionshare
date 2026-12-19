@@ -4,7 +4,6 @@
 
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
 use reqwest::blocking::{Client, Response};
@@ -18,7 +17,9 @@ use crate::password_guard::PasswordGuard;
 use crate::server::{self, ServerState};
 
 const PASSWORD: &str = "geheim123";
+#[cfg(unix)]
 const READ_ONLY: u32 = 0o500;
+#[cfg(unix)]
 const WRITABLE: u32 = 0o700;
 // Documentation address (RFC 5737): connecting a UDP socket sends nothing,
 // it only makes the system pick the address it would use towards the internet
@@ -42,7 +43,7 @@ fn local_traces(server: SocketAddr, root: &str) -> Vec<String> {
     if let Ok(host) = fs::read_to_string("/etc/hostname") {
         traces.push(host.trim().to_owned());
     }
-    for variable in ["HOME", "USER"] {
+    for variable in ["HOME", "USER", "USERPROFILE", "USERNAME", "COMPUTERNAME"] {
         if let Ok(value) = std::env::var(variable) {
             traces.push(value);
         }
@@ -80,8 +81,10 @@ fn answers_to_visitors_reveal_nothing_about_this_computer() {
     fs::create_dir(root.join("locked")).unwrap();
     fs::write(root.join("a.txt"), "hello").unwrap();
     let root = root.canonicalize().unwrap();
-    // Uploads into this folder fail, and the error must not name the folder
-    fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(READ_ONLY)).unwrap();
+    // Uploads into this folder fail, and the error must not name the folder.
+    // Windows has no such mode for folders, so this case runs on Unix only
+    #[cfg(unix)]
+    set_mode(&root.join("locked"), READ_ONLY);
 
     let host_keys = KeyStore::at(dirs.path().join("host-keys"));
     let room = Arc::new(ChatRoom::new(None));
@@ -160,10 +163,6 @@ fn answers_to_visitors_reveal_nothing_about_this_computer() {
             post("/sub/").multipart(upload(".hidden")).send().unwrap(),
         ),
         record(
-            "failing upload",
-            post("/locked/").multipart(upload("x.txt")).send().unwrap(),
-        ),
-        record(
             "broken upload",
             post("/sub/").body("not multipart").send().unwrap(),
         ),
@@ -176,12 +175,23 @@ fn answers_to_visitors_reveal_nothing_about_this_computer() {
         ),
     ];
 
-    // A keyshare that fails while storing the key: its reason names local folders
+    #[cfg(unix)]
+    {
+        visits.push(record(
+            "failing upload",
+            post("/locked/").multipart(upload("x.txt")).send().unwrap(),
+        ));
+        set_mode(&root.join("locked"), WRITABLE);
+        assert!(visits.last().unwrap().text.starts_with("500"));
+    }
+
+    // A keyshare that fails while storing the key: its reason names local folders.
+    // A file where the guests folder belongs makes storing fail on every system
     let eve = room.session_id("evesession").unwrap();
     desk.offer(eve);
     let keys_dir = dirs.path().join("host-keys");
     fs::create_dir_all(&keys_dir).unwrap();
-    fs::set_permissions(&keys_dir, fs::Permissions::from_mode(READ_ONLY)).unwrap();
+    fs::write(keys_dir.join("guests"), "not a folder").unwrap();
     let line = ClientAuthKey::generate().authorized_client_line();
     visits.push(record(
         "failing keyshare",
@@ -190,14 +200,6 @@ fn answers_to_visitors_reveal_nothing_about_this_computer() {
             .send()
             .unwrap(),
     ));
-    fs::set_permissions(&keys_dir, fs::Permissions::from_mode(WRITABLE)).unwrap();
-    fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(WRITABLE)).unwrap();
-
-    assert!(
-        visits
-            .iter()
-            .any(|visit| visit.what == "failing upload" && visit.text.starts_with("500"))
-    );
     assert!(
         visits
             .iter()
@@ -214,4 +216,10 @@ fn answers_to_visitors_reveal_nothing_about_this_computer() {
             );
         }
     }
+}
+
+#[cfg(unix)]
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }

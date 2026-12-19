@@ -15,6 +15,7 @@ use crate::keystore::KeyStore;
 use crate::listing::Entry;
 use crate::listing::Listing;
 use crate::remote::FetchError;
+use crate::tor;
 use crate::transfer::{self, TransferEvent};
 
 const FIELD_WIDTH: f32 = 480.0;
@@ -485,7 +486,7 @@ impl BrowseTab {
 }
 
 fn default_download_dir() -> PathBuf {
-    let downloads = env::var_os("HOME").map(|home| PathBuf::from(home).join("Downloads"));
+    let downloads = tor::home_dir().map(|home| home.join("Downloads"));
     match downloads {
         Some(directory) if directory.is_dir() => directory,
         _ => env::current_dir().unwrap_or_default(),

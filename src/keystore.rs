@@ -60,6 +60,8 @@ impl KeyStore {
 
     /// tor's `HiddenServiceDir` for our own share.
     pub fn service_dir(&self) -> Result<PathBuf> {
+        // The parent too: tor checks it when the folder came from an older run
+        tor::make_private_dir(&self.dir)?;
         let dir = self.dir.join(SERVICE_DIR);
         tor::make_private_dir(&dir)?;
         Ok(dir)
@@ -144,13 +146,16 @@ fn file_safe(nick: &str) -> String {
 
 fn write_private(path: &Path, content: &str) -> Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    const PRIVATE_FILE_MODE: u32 = 0o600;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(PRIVATE_FILE_MODE)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    // Windows has no file modes; the folder's place in the profile protects it there
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const PRIVATE_FILE_MODE: u32 = 0o600;
+        options.mode(PRIVATE_FILE_MODE);
+    }
+    let mut file = options
         .open(path)
         .with_context(|| format!("{} cannot be written", path.display()))?;
     file.write_all(content.as_bytes())?;

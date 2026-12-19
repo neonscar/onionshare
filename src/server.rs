@@ -1,7 +1,5 @@
-use std::ffi::OsStr;
 use std::fs;
 use std::net::TcpListener;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -174,10 +172,28 @@ pub fn resolve(root: &Path, raw_path: &str) -> Option<PathBuf> {
         if bytes.starts_with(b".") || bytes.contains(&b'/') || bytes.contains(&0) {
             return None;
         }
-        path.push(OsStr::from_bytes(&bytes));
+        path.push(segment_name(bytes)?);
     }
     let canonical = path.canonicalize().ok()?;
     is_shared(root, &canonical).then_some(canonical)
+}
+
+/// One decoded URL segment as a file name.
+#[cfg(unix)]
+fn segment_name(bytes: Vec<u8>) -> Option<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStringExt;
+    Some(std::ffi::OsString::from_vec(bytes))
+}
+
+/// One decoded URL segment as a file name. Windows also splits paths at a backslash,
+/// and `C:` or `\\server` would replace the whole path, so such names are refused.
+#[cfg(windows)]
+fn segment_name(bytes: Vec<u8>) -> Option<std::ffi::OsString> {
+    let name = String::from_utf8(bytes).ok()?;
+    if name.contains(['\\', ':']) {
+        return None;
+    }
+    Some(name.into())
 }
 
 /// Symlinks may point anywhere, so the resolved target must still lie visibly inside `root`.
@@ -186,7 +202,7 @@ fn is_shared(root: &Path, canonical: &Path) -> bool {
         return false;
     };
     relative.components().all(|component| match component {
-        Component::Normal(name) => !name.as_bytes().starts_with(b"."),
+        Component::Normal(name) => !name.as_encoded_bytes().starts_with(b"."),
         _ => false,
     })
 }
@@ -196,7 +212,7 @@ fn list(root: &Path, directory: &Path) -> std::io::Result<Vec<LocalEntry>> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let name = entry.file_name();
-        if name.as_bytes().starts_with(b".") {
+        if name.as_encoded_bytes().starts_with(b".") {
             continue;
         }
         let Ok(target) = entry.path().canonicalize() else {
@@ -224,7 +240,6 @@ fn list(root: &Path, directory: &Path) -> std::io::Result<Vec<LocalEntry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
 
     fn shared_tree() -> (tempfile::TempDir, PathBuf) {
         let outer = tempfile::tempdir().unwrap();
@@ -234,10 +249,32 @@ mod tests {
         fs::write(root.join("sub dir").join("b.txt"), "b").unwrap();
         fs::write(root.join(".hidden"), "h").unwrap();
         fs::write(outer.path().join("secret.txt"), "s").unwrap();
-        symlink(outer.path().join("secret.txt"), root.join("escape")).unwrap();
-        symlink(root.join("a.txt"), root.join("inside")).unwrap();
         let root = root.canonicalize().unwrap();
         (outer, root)
+    }
+
+    /// Creating symlinks needs extra rights on Windows, so these cases run on Unix only.
+    #[cfg(unix)]
+    fn shared_tree_with_symlinks() -> (tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::symlink;
+        let (outer, root) = shared_tree();
+        symlink(outer.path().join("secret.txt"), root.join("escape")).unwrap();
+        symlink(root.join("a.txt"), root.join("inside")).unwrap();
+        (outer, root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follows_inner_symlinks_and_refuses_escaping_ones() {
+        let (_outer, root) = shared_tree_with_symlinks();
+        assert_eq!(resolve(&root, "/inside"), Some(root.join("a.txt")));
+        assert_eq!(resolve(&root, "/escape"), None);
+        let names: Vec<String> = list(&root, &root)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["sub dir", "a.txt", "inside"]);
     }
 
     #[test]
@@ -248,7 +285,6 @@ mod tests {
             resolve(&root, "/sub%20dir/b.txt"),
             Some(root.join("sub dir/b.txt"))
         );
-        assert_eq!(resolve(&root, "/inside"), Some(root.join("a.txt")));
         assert_eq!(resolve(&root, "/"), Some(root.clone()));
     }
 
@@ -259,19 +295,18 @@ mod tests {
         assert_eq!(resolve(&root, "/%2e%2e/secret.txt"), None);
         assert_eq!(resolve(&root, "/sub%20dir%2F..%2F..%2Fsecret.txt"), None);
         assert_eq!(resolve(&root, "/.hidden"), None);
-        assert_eq!(resolve(&root, "/escape"), None);
         assert_eq!(resolve(&root, "/missing"), None);
     }
 
     #[test]
-    fn listing_hides_hidden_and_escaping_entries() {
+    fn listing_hides_hidden_entries() {
         let (_outer, root) = shared_tree();
         let names: Vec<String> = list(&root, &root)
             .unwrap()
             .into_iter()
             .map(|entry| entry.name.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["sub dir", "a.txt", "inside"]);
+        assert_eq!(names, ["sub dir", "a.txt"]);
     }
 
     #[test]
@@ -320,7 +355,7 @@ mod tests {
         client.set_password("falsch123".to_owned());
         assert!(matches!(client.list(&url), Err(FetchError::Unauthorized)));
         client.set_password("geheim123".to_owned());
-        assert_eq!(client.list(&url).unwrap().entries.len(), 3);
+        assert_eq!(client.list(&url).unwrap().entries.len(), 2);
         assert!(client.chat_poll(&chat, None, None).is_ok());
     }
 }

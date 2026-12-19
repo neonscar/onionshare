@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,7 +8,8 @@ use anyhow::{Context, Result, bail};
 
 use crate::tor;
 
-const SOCKET_FILE: &str = "control.sock";
+const PORT_FILE: &str = "control.port";
+const PORT_PREFIX: &str = "PORT=";
 const COOKIE_FILE: &str = "control.cookie";
 // Each answer is local and small; a hanging tor must not freeze the window
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -67,12 +68,14 @@ impl Circuit {
     }
 }
 
-/// Lines for the torrc: a control socket in `work_dir`, protected by file permissions
-/// and a cookie that only this user can read.
+/// Lines for the torrc: a control port on 127.0.0.1 that only answers to the cookie in
+/// `work_dir`, which only this user can read. A TCP port, because Windows has no
+/// Unix sockets; tor picks a free port and writes it to a file.
 pub fn torrc_lines(work_dir: &Path) -> Result<String> {
     Ok(format!(
-        "ControlPort unix:{}\nCookieAuthentication 1\nCookieAuthFile {}\n",
-        tor::torrc_path(&work_dir.join(SOCKET_FILE))?,
+        "ControlPort 127.0.0.1:auto\nControlPortWriteToFile {}\n\
+         CookieAuthentication 1\nCookieAuthFile {}\n",
+        tor::torrc_path(&work_dir.join(PORT_FILE))?,
         tor::torrc_path(&work_dir.join(COOKIE_FILE))?,
     ))
 }
@@ -80,14 +83,14 @@ pub fn torrc_lines(work_dir: &Path) -> Result<String> {
 /// Reads circuits from the control socket of a tor process this program started.
 #[derive(Clone)]
 pub struct TorControl {
-    socket: PathBuf,
+    port_file: PathBuf,
     cookie: PathBuf,
 }
 
 impl TorControl {
     pub fn in_dir(work_dir: &Path) -> Self {
         TorControl {
-            socket: work_dir.join(SOCKET_FILE),
+            port_file: work_dir.join(PORT_FILE),
             cookie: work_dir.join(COOKIE_FILE),
         }
     }
@@ -139,8 +142,11 @@ impl TorControl {
 
     fn connect(&self) -> Result<ControlSession> {
         let cookie = fs::read(&self.cookie).context("Tor's control cookie cannot be read")?;
-        let stream =
-            UnixStream::connect(&self.socket).context("Tor's control socket is not reachable")?;
+        let port_text =
+            fs::read_to_string(&self.port_file).context("Tor's control port is not known")?;
+        let address = control_address(&port_text).context("Tor wrote no control port")?;
+        let stream = TcpStream::connect_timeout(&address, REPLY_TIMEOUT)
+            .context("Tor's control port is not reachable")?;
         stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
         let mut session = ControlSession {
             reader: BufReader::new(stream.try_clone()?),
@@ -153,8 +159,8 @@ impl TorControl {
 }
 
 struct ControlSession {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<TcpStream>,
+    writer: TcpStream,
 }
 
 impl ControlSession {
@@ -210,6 +216,17 @@ impl ControlSession {
             .filter(|line| !line.is_empty())
             .collect())
     }
+}
+
+/// Reads `PORT=127.0.0.1:9151`; only a loopback address is accepted, so the cookie
+/// never leaves this computer even if the file was tampered with.
+fn control_address(port_file: &str) -> Option<SocketAddr> {
+    let address: SocketAddr = port_file
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(PORT_PREFIX))?
+        .parse()
+        .ok()?;
+    address.ip().is_loopback().then_some(address)
 }
 
 /// `<id> BUILT $FP~name,$FP~name PURPOSE=… …`; other states are left out.
@@ -274,6 +291,16 @@ mod tests {
             ("Entry", "Middle", "Rendezvous")
         );
         assert!(parse_circuit("13 EXTENDED $AAAA~guard PURPOSE=GENERAL").is_none());
+    }
+
+    #[test]
+    fn reads_only_local_control_ports() {
+        assert_eq!(
+            control_address("PORT=127.0.0.1:9151\n"),
+            Some(SocketAddr::from(([127, 0, 0, 1], 9151)))
+        );
+        assert_eq!(control_address("PORT=203.0.113.5:9151\n"), None);
+        assert_eq!(control_address("nothing"), None);
     }
 
     #[test]

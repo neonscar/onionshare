@@ -3,14 +3,17 @@ mod chat_panel;
 mod circuit_window;
 mod share_tab;
 
-use crate::keystore::KeyStore;
 use anyhow::{Result, anyhow};
-use eframe::egui;
+use eframe::egui::{self, RichText};
+
+use crate::keystore::KeyStore;
+use crate::share::PROGRAM;
 
 use browse_tab::BrowseTab;
 use share_tab::ShareTab;
 
 const WINDOW_SIZE: [f32; 2] = [780.0, 580.0];
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -29,7 +32,7 @@ pub fn run(keys: KeyStore) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(WINDOW_SIZE)
-            .with_title("OnionShare"),
+            .with_title(format!("OnionShare {VERSION}")),
         ..Default::default()
     };
     eframe::run_native(
@@ -46,8 +49,8 @@ pub fn run(keys: KeyStore) -> Result<()> {
     .map_err(|error| {
         anyhow!(
             "The graphical interface could not start: {error}\n\
-             In the terminal use `./onionshare serve` and `./onionshare browse`, \
-             see `./onionshare --help`."
+             In the terminal use `{PROGRAM} serve` and `{PROGRAM} browse`, \
+             see `{PROGRAM} --help`."
         )
     })
 }
@@ -56,6 +59,13 @@ impl eframe::App for GuiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.share.poll();
         self.browse.poll();
+        egui::Panel::bottom("version").show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("onionshare {VERSION}"))
+                    .weak()
+                    .small(),
+            );
+        });
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Browse, "Browse");
