@@ -252,12 +252,15 @@ mod tests {
             (message.nick.as_str(), message.text.as_str()),
             ("bob", "hi alice")
         );
-        let names: Vec<String> = share
+        // Both clients join at the same moment from their own threads, so which one the
+        // server sees first is up to the scheduler; the order itself is tested in chat_room
+        let mut names: Vec<String> = share
             .room
             .participants()
             .into_iter()
             .map(|p| p.nick)
             .collect();
+        names.sort();
         assert_eq!(names, ["alice", "bob"]);
         drop(alice);
     }

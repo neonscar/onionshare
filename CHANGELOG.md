@@ -4,6 +4,12 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0 a new
 feature or a change in behavior raises the middle number (0.x.0), a bug fix the
 last one (0.x.y). The version lives in `Cargo.toml`; `./onionshare -V` shows it.
 
+## 0.2.1
+
+- Fixed: a chat test failed now and then (first seen on Windows) because it
+  expected two clients that join at the same moment in a fixed order. The
+  participant list itself was right: it is ordered by joining time.
+
 ## 0.2.0
 
 - The version is shown in the window title and at the bottom of the window.
